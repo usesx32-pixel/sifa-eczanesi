@@ -82,11 +82,14 @@
     pharmacyName: 'ŞİFA ECZANESI'
   };
 
-  // Inline fallback for own duty dates (manual, updated monthly)
-  var FALLBACK_DUTY_DATES = [
+  // Hardcoded fallback — used ONLY if data/nobetci.json fetch fails
+  var HARDCODED_DUTY_DATES = [
     "2026-03-22", "2026-04-05",
     "2026-04-19", "2026-05-03", "2026-05-17"
   ];
+
+  // Will be populated from nobetci.json (single source of truth)
+  var dutyDates = HARDCODED_DUTY_DATES;
 
   function formatDate(date) {
     var y = date.getFullYear();
@@ -181,9 +184,9 @@
       if (statusBox) statusBox.classList.add('active');
       if (nextBox) nextBox.innerHTML = '';
     } else {
-      // Show next duty date from fallback
+      // Show next duty date from loaded dutyDates
       var todayStr = formatDate(new Date());
-      var futureDates = FALLBACK_DUTY_DATES
+      var futureDates = dutyDates
         .filter(function (d) { return d > todayStr; })
         .sort();
 
@@ -195,39 +198,56 @@
     }
   }
 
-  // Main function
-  function loadNobetciData() {
-    // 1. Check cache first
-    var cached = getCachedData();
-    if (cached && cached.pharmacies) {
-      applyDutyBanner(checkOwnDuty(cached.pharmacies));
-      renderPharmacyList(cached.pharmacies);
-      return; // Done — no API call needed
-    }
-
-    // 2. Fetch from API
-    fetch(NOBETCI_CONFIG.apiUrl, {
-      headers: {
-        'authorization': NOBETCI_CONFIG.apiKey,
-        'content-type': 'application/json'
-      }
-    })
+  // Load duty dates from nobetci.json (single source of truth)
+  function loadDutyDates() {
+    return fetch('data/nobetci.json')
       .then(function (res) { return res.json(); })
       .then(function (data) {
-        if (data.success && data.result) {
-          cacheData(data.result);
-          applyDutyBanner(checkOwnDuty(data.result));
-          renderPharmacyList(data.result);
-        } else {
-          throw new Error('API returned no data');
+        if (data.dutyDates && Array.isArray(data.dutyDates)) {
+          dutyDates = data.dutyDates;
         }
       })
       .catch(function () {
-        // API failed — fall back to manual dates for own duty
-        var todayStr = formatDate(new Date());
-        var isOnDuty = FALLBACK_DUTY_DATES.indexOf(todayStr) !== -1;
-        applyDutyBanner(isOnDuty);
+        // JSON fetch failed — dutyDates stays as HARDCODED_DUTY_DATES
       });
+  }
+
+  // Main function
+  function loadNobetciData() {
+    // 0. Load duty dates from JSON first
+    loadDutyDates().then(function () {
+      // 1. Check cache first
+      var cached = getCachedData();
+      if (cached && cached.pharmacies) {
+        applyDutyBanner(checkOwnDuty(cached.pharmacies));
+        renderPharmacyList(cached.pharmacies);
+        return; // Done — no API call needed
+      }
+
+      // 2. Fetch from API
+      fetch(NOBETCI_CONFIG.apiUrl, {
+        headers: {
+          'authorization': NOBETCI_CONFIG.apiKey,
+          'content-type': 'application/json'
+        }
+      })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (data.success && data.result) {
+            cacheData(data.result);
+            applyDutyBanner(checkOwnDuty(data.result));
+            renderPharmacyList(data.result);
+          } else {
+            throw new Error('API returned no data');
+          }
+        })
+        .catch(function () {
+          // API failed — fall back to manual dates for own duty
+          var todayStr = formatDate(new Date());
+          var isOnDuty = dutyDates.indexOf(todayStr) !== -1;
+          applyDutyBanner(isOnDuty);
+        });
+    });
   }
 
   loadNobetciData();
